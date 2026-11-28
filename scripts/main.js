@@ -972,7 +972,8 @@ class App {
     const sampleContainer = document.getElementById('tutorial-sample-board');
     if (!sampleContainer) return;
 
-    // A sample 5x5 heart nonogram correctly solved with clues
+    // A sample 5x5 heart nonogram. It is rendered and driven by the same
+    // GameEngine/board code as the real game, in non-persistent sample mode.
     const sampleGridSolution = [
       [0, 1, 0, 1, 0],
       [1, 1, 1, 1, 1],
@@ -980,36 +981,30 @@ class App {
       [0, 1, 1, 1, 0],
       [0, 0, 1, 0, 0]
     ];
-    this.tutClues = window.NonogramEngine.generateClues(sampleGridSolution);
+    this.tutSampleGrid = sampleGridSolution;
+    const clues = window.NonogramEngine.generateClues(sampleGridSolution);
+    this.tutPuzzle = {
+      id: 'tutorial_sample',
+      name: window.i18n ? window.i18n.t('sampleTutorialTitle') : 'Interactive Solved Sample',
+      cols: 5,
+      rows: 5,
+      colorCount: 1,
+      palette: ['#ef4444'],
+      rowClues: clues.rowClues,
+      colClues: clues.colClues,
+      rowColors: null,
+      colColors: null
+    };
 
-    this.tutorialSampleState = [
-      [0, 1, 0, 1, 0],
-      [1, 1, 1, 1, 1],
-      [1, 1, 1, 1, 1],
-      [0, 1, 1, 1, 0],
-      [0, 0, 1, 0, 0]
-    ];
-    this.tutMode = 'fill';
-    this.tutCursorR = 0;
-    this.tutCursorC = 0;
-    this.tutHasFocus = false;
-    this.tutDragState = null;
-
-    sampleContainer.addEventListener('contextmenu', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      return false;
-    });
-
-    if (!this.tutPointerBound) {
-      window.addEventListener('pointerup', () => {
-        this.tutDragState = null;
-      });
-      window.addEventListener('pointercancel', () => {
-        this.tutDragState = null;
-      });
-      this.tutPointerBound = true;
+    if (!this.tutEngine && window.GameEngine) {
+      this.tutEngine = new window.GameEngine({ sample: true });
     }
+    if (!this.tutEngine) return;
+
+    this.tutEngine.init(sampleContainer);
+    this.tutEngine.loadPuzzle(this.tutPuzzle, false);
+    this.tutEngine.setSampleBoard(sampleGridSolution);
+    this.setTutorialTool('fill', true);
 
     const fillBtn = document.getElementById('tut-tool-fill');
     const crossBtn = document.getElementById('tut-tool-cross');
@@ -1023,192 +1018,21 @@ class App {
     if (resetBtn) {
       resetBtn.onclick = () => this.resetTutorialSample();
     }
-
-    this.renderTutBoard();
-  }
-
-  getTutLineStatus(lineArray, clues) {
-    const runs = [];
-    let currentRun = 0;
-    for (let val of lineArray) {
-      if (val === 1) {
-        currentRun++;
-      } else {
-        if (currentRun > 0) {
-          runs.push(currentRun);
-          currentRun = 0;
-        }
-      }
-    }
-    if (currentRun > 0) runs.push(currentRun);
-
-    const totalFilled = runs.reduce((a, b) => a + b, 0);
-    const totalClueSum = clues.reduce((a, b) => a + b, 0);
-
-    const isMatch = runs.length === clues.length && runs.every((r, idx) => r === clues[idx]);
-    if (isMatch) {
-      return 'line-satisfied';
-    }
-
-    const maxClue = Math.max(...clues, 0);
-    const hasRunTooLarge = runs.some(r => r > maxClue);
-    if (totalFilled > totalClueSum || hasRunTooLarge || runs.length > clues.length) {
-      return 'line-error';
-    }
-
-    return '';
-  }
-
-  renderTutBoard() {
-    const sampleContainer = document.getElementById('tutorial-sample-board');
-    if (!sampleContainer || !this.tutClues) return;
-
-    const { rowClues, colClues } = this.tutClues;
-
-    let html = `
-      <div class="sample-board-wrapper" style="touch-action: none; user-select: none;">
-        <div class="nonogram-board-outer size-5" style="--grid-cols: 5; --grid-rows: 5">
-          <div class="board-corner"></div>
-          <div class="board-col-clues" style="grid-template-columns: repeat(5, 1fr)">
-            ${colClues.map((c, colIdx) => {
-              const colLine = [];
-              for (let r = 0; r < 5; r++) colLine.push(this.tutorialSampleState[r][colIdx]);
-              const status = this.getTutLineStatus(colLine, c);
-              return `
-                <div class="clue-col ${status}" data-tutcol="${colIdx}">
-                  ${c.map(num => `<span class="clue-num">${num}</span>`).join('')}
-                </div>
-              `;
-            }).join('')}
-          </div>
-          <div class="board-row-clues" style="grid-template-rows: repeat(5, 1fr)">
-            ${rowClues.map((r, rowIdx) => {
-              const status = this.getTutLineStatus(this.tutorialSampleState[rowIdx], r);
-              return `
-                <div class="clue-row ${status}" data-tutrow="${rowIdx}">
-                  ${r.map(num => `<span class="clue-num">${num}</span>`).join('')}
-                </div>
-              `;
-            }).join('')}
-          </div>
-          <div class="board-grid" id="tut-grid-cells" style="grid-template-columns: repeat(5, 1fr); grid-template-rows: repeat(5, 1fr)">
-            ${this.tutorialSampleState.map((row, r) => 
-              row.map((val, c) => {
-                const isFocused = this.tutHasFocus && this.tutCursorR === r && this.tutCursorC === c;
-                return `
-                  <div class="board-cell ${val === 1 ? 'cell-filled' : (val === 2 ? 'cell-crossed' : 'cell-empty')} ${isFocused ? 'cell-keyboard-focus' : ''}" 
-                       data-tutr="${r}" data-tutc="${c}"
-                       tabindex="0"
-                       style="${val === 1 ? 'background-color: #ef4444; border-color: rgba(239, 68, 68, 0.4)' : ''}">
-                    ${val === 2 ? `<span class="cross-icon" style="color: var(--text-primary);">${window.ICONS && window.ICONS.cross ? window.ICONS.cross : '✕'}</span>` : ''}
-                  </div>
-                `;
-              }).join('')
-            ).join('')}
-          </div>
-        </div>
-      </div>
-    `;
-    sampleContainer.innerHTML = html;
-
-    const cells = sampleContainer.querySelectorAll('.board-cell');
-    cells.forEach(cell => {
-      cell.addEventListener('contextmenu', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        return false;
-      });
-
-      cell.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        const r = parseInt(cell.dataset.tutr, 10);
-        const c = parseInt(cell.dataset.tutc, 10);
-        this.tutHasFocus = true;
-        this.tutCursorR = r;
-        this.tutCursorC = c;
-        const current = this.tutorialSampleState[r][c];
-
-        let targetVal = 0;
-        if (e.button === 2) {
-          // Right-click: toggle cross
-          targetVal = current === 2 ? 0 : 2;
-          this.tutDragState = { active: true, targetVal, isRight: true };
-          this.tutorialSampleState[r][c] = targetVal;
-          if (targetVal === 2 && window.sounds) window.sounds.playCross();
-          else if (window.sounds) window.sounds.playClick();
-        } else {
-          // Left-click / primary touch: follow tutMode
-          if (this.tutMode === 'fill') {
-            targetVal = current === 1 ? 0 : 1;
-            this.tutDragState = { active: true, targetVal, isRight: false };
-            this.tutorialSampleState[r][c] = targetVal;
-            if (targetVal === 1 && window.sounds) window.sounds.playFill(r + c);
-            else if (window.sounds) window.sounds.playClick();
-          } else {
-            targetVal = current === 2 ? 0 : 2;
-            this.tutDragState = { active: true, targetVal, isRight: false };
-            this.tutorialSampleState[r][c] = targetVal;
-            if (targetVal === 2 && window.sounds) window.sounds.playCross();
-            else if (window.sounds) window.sounds.playClick();
-          }
-        }
-        this.renderTutBoard();
-      });
-
-      cell.addEventListener('pointerenter', () => {
-        if (this.tutDragState && this.tutDragState.active) {
-          const r = parseInt(cell.dataset.tutr, 10);
-          const c = parseInt(cell.dataset.tutc, 10);
-          this.tutCursorR = r;
-          this.tutCursorC = c;
-          this.tutorialSampleState[r][c] = this.tutDragState.targetVal;
-          this.renderTutBoard();
-        }
-      });
-    });
   }
 
   moveTutorialCursor(dr, dc) {
-    if (!this.tutHasFocus) {
-      this.tutHasFocus = true;
-      this.tutCursorR = 0;
-      this.tutCursorC = 0;
-    } else {
-      this.tutCursorR = Math.max(0, Math.min(4, this.tutCursorR + dr));
-      this.tutCursorC = Math.max(0, Math.min(4, this.tutCursorC + dc));
-    }
-    this.renderTutBoard();
+    if (!this.tutEngine) return;
+    this.tutEngine.moveKeyboardCursor(dr, dc);
   }
 
   applyTutorialAction(action) {
-    if (!this.tutHasFocus) {
-      this.tutHasFocus = true;
-      this.tutCursorR = 0;
-      this.tutCursorC = 0;
-    }
-    const r = this.tutCursorR;
-    const c = this.tutCursorC;
-    const current = this.tutorialSampleState[r][c];
-
-    if (action === 'fill') {
-      const targetVal = current === 1 ? 0 : 1;
-      this.tutorialSampleState[r][c] = targetVal;
-      if (targetVal === 1 && window.sounds) window.sounds.playFill(r + c);
-      else if (window.sounds) window.sounds.playClick();
-    } else if (action === 'cross') {
-      const targetVal = current === 2 ? 0 : 2;
-      this.tutorialSampleState[r][c] = targetVal;
-      if (targetVal === 2 && window.sounds) window.sounds.playCross();
-      else if (window.sounds) window.sounds.playClick();
-    } else if (action === 'clear') {
-      this.tutorialSampleState[r][c] = 0;
-      if (window.sounds) window.sounds.playClick();
-    }
-    this.renderTutBoard();
+    if (!this.tutEngine) return;
+    this.tutEngine.applyActionAtKeyboardCursor(action);
   }
 
-  setTutorialTool(mode) {
-    this.tutMode = mode;
+  setTutorialTool(mode, silent = false) {
+    if (!this.tutEngine) return;
+    this.tutEngine.setMode(mode, true);
     const fillBtn = document.getElementById('tut-tool-fill');
     const crossBtn = document.getElementById('tut-tool-cross');
     if (fillBtn && crossBtn) {
@@ -1220,18 +1044,12 @@ class App {
         fillBtn.classList.remove('active');
       }
     }
-    if (window.sounds) window.sounds.playClick();
+    if (!silent && window.sounds) window.sounds.playClick();
   }
 
   resetTutorialSample() {
-    this.tutorialSampleState = [
-      [0, 1, 0, 1, 0],
-      [1, 1, 1, 1, 1],
-      [1, 1, 1, 1, 1],
-      [0, 1, 1, 1, 0],
-      [0, 0, 1, 0, 0]
-    ];
-    this.renderTutBoard();
+    if (!this.tutEngine) return;
+    this.tutEngine.setSampleBoard(this.tutSampleGrid);
     if (window.sounds) window.sounds.playClick();
   }
 

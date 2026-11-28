@@ -272,7 +272,10 @@ class PanZoomController {
 }
 
 class GameEngine {
-  constructor() {
+  constructor(options = {}) {
+    // Sample mode renders the same board but keeps only local game state:
+    // no timers, HUD, win/lose flow or persistence. Used by the tutorial.
+    this.sampleMode = !!options.sample;
     this.puzzle = null;
     this.playerGrid = [];
     this.playerColorGrid = [];
@@ -319,7 +322,32 @@ class GameEngine {
     if (!this.container) {
       console.warn('[GameEngine] Board container (#nonograms-game-container) not found; board will not render.');
     }
-    this.initPanZoom();
+    if (!this.sampleMode) this.initPanZoom();
+  }
+
+  /* Board lookups are container-scoped so several boards can coexist. */
+  getBoardEl() {
+    return this.container ? this.container.querySelector('.nonogram-board-outer') : null;
+  }
+
+  getCellEl(r, c) {
+    return this.container ? this.container.querySelector(`#cell-${r}-${c}`) : null;
+  }
+
+  getExtraColEl(r) {
+    return this.container ? this.container.querySelector(`#cell-extra-col-${r}`) : null;
+  }
+
+  getExtraRowEl(c) {
+    return this.container ? this.container.querySelector(`#cell-extra-row-${c}`) : null;
+  }
+
+  getClueRowEl(r) {
+    return this.container ? this.container.querySelector(`.clue-row[data-row="${r}"]`) : null;
+  }
+
+  getClueColEl(c) {
+    return this.container ? this.container.querySelector(`.clue-col[data-col="${c}"]`) : null;
   }
 
   initPanZoom() {
@@ -390,21 +418,23 @@ class GameEngine {
     this.satisfiedColsSet = new Set();
 
     // Reset toolbar and header states
-    document.getElementById('game-header-box')?.classList.remove('hidden');
-    document.getElementById('game-normal-toolbar')?.classList.remove('hidden');
-    document.getElementById('game-surrender-bar')?.classList.add('hidden');
+    if (!this.sampleMode) {
+      document.getElementById('game-header-box')?.classList.remove('hidden');
+      document.getElementById('game-normal-toolbar')?.classList.remove('hidden');
+      document.getElementById('game-surrender-bar')?.classList.add('hidden');
 
-    // Persist active game session immediately
-    if (window.puzzleManager) {
-      window.puzzleManager.saveActiveGame(this.puzzle);
+      // Persist active game session immediately
+      if (window.puzzleManager) {
+        window.puzzleManager.saveActiveGame(this.puzzle);
+      }
     }
 
     // Check game mode setting
     const modeSetting = window.settingsManager ? window.settingsManager.get('gameMode') : 'hearts';
-    this.maxMistakes = modeSetting === 'zen' ? Infinity : 3;
+    this.maxMistakes = this.sampleMode ? Infinity : (modeSetting === 'zen' ? Infinity : 3);
 
     // Restore saved progress if available
-    if (restoreProgress && window.puzzleManager) {
+    if (!this.sampleMode && restoreProgress && window.puzzleManager) {
       const saved = window.puzzleManager.getProgress(this.puzzle.id);
       if (saved && saved.playerGrid && saved.playerGrid.length === rows && saved.playerGrid[0].length === cols) {
         this.playerGrid = saved.playerGrid;
@@ -432,6 +462,13 @@ class GameEngine {
       }
     }
 
+    if (this.sampleMode) {
+      this.stopTimer();
+      this.render();
+      this.updateClueHighlights(true);
+      return;
+    }
+
     this.startTimer();
     this.renderPaletteBar();
     this.render();
@@ -445,7 +482,25 @@ class GameEngine {
     }, 60);
   }
 
+  /** Fills a sample-mode board from a 0/1 matrix and repaints it. */
+  setSampleBoard(grid) {
+    if (!this.sampleMode || !this.puzzle) return;
+    const rows = this.puzzle.rows;
+    const cols = this.puzzle.cols;
+    this.playerGrid = Array.from({ length: rows }, (_, r) =>
+      Array.from({ length: cols }, (_, c) => (grid[r] && grid[r][c] ? CellState.FILLED : CellState.EMPTY))
+    );
+    this.playerColorGrid = Array.from({ length: rows }, () => Array(cols).fill(0));
+    this.autoCrossGrid = Array.from({ length: rows }, () => Array(cols).fill(false));
+    this.history = [];
+    this.redoStack = [];
+    this.clearCrosshairs();
+    this.render();
+    this.updateClueHighlights(true);
+  }
+
   saveCurrentProgress() {
+    if (this.sampleMode) return;
     if (!this.puzzle || this.isWon || this.isGameOver || !window.puzzleManager) return;
     const hasMoves = this.history.length > 0 || this.playerGrid.some(row => row.some(v => v !== CellState.EMPTY));
     if (hasMoves) {
@@ -526,9 +581,11 @@ class GameEngine {
     }
 
     this.currentMode = mode;
-    document.querySelectorAll('.control-mode-btn[data-mode]').forEach(btn => {
-      btn.classList.toggle('active', btn.dataset.mode === mode);
-    });
+    if (!this.sampleMode) {
+      document.querySelectorAll('.control-mode-btn[data-mode]').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.mode === mode);
+      });
+    }
     if (this.panZoomController && this.panZoomController.isPanMode) {
       this.panZoomController.setPanMode(false);
     }
@@ -545,6 +602,7 @@ class GameEngine {
   }
 
   renderPaletteBar() {
+    if (this.sampleMode) return;
     const paletteBar = document.getElementById('game-color-palette-bar');
     if (!paletteBar) return;
 
@@ -749,7 +807,7 @@ class GameEngine {
   }
 
   attachEvents() {
-    const gridEl = document.getElementById('board-grid-cells');
+    const gridEl = this.container ? this.container.querySelector('.board-grid') : null;
     if (!gridEl) return;
 
     if (this._boardCleanup) {
@@ -974,13 +1032,15 @@ class GameEngine {
     r = Math.max(0, Math.min(rows - 1, r));
     c = Math.max(0, Math.min(cols - 1, c));
 
-    document.querySelectorAll('.cell-keyboard-focus').forEach(el => el.classList.remove('cell-keyboard-focus'));
+    if (this.container) {
+      this.container.querySelectorAll('.cell-keyboard-focus').forEach(el => el.classList.remove('cell-keyboard-focus'));
+    }
 
     this.keyboardCursorR = r;
     this.keyboardCursorC = c;
     this.hasKeyboardFocus = true;
 
-    const targetCell = document.getElementById(`cell-${r}-${c}`);
+    const targetCell = this.getCellEl(r, c);
     if (targetCell) {
       targetCell.classList.add('cell-keyboard-focus');
     }
@@ -1080,21 +1140,21 @@ class GameEngine {
     this.lastHoveredR = r;
     this.lastHoveredC = c;
 
-    const rowClue = document.querySelector(`.clue-row[data-row="${r}"]`);
+    const rowClue = this.getClueRowEl(r);
     if (rowClue) rowClue.classList.add('crosshair-active');
 
-    const colClue = document.querySelector(`.clue-col[data-col="${c}"]`);
+    const colClue = this.getClueColEl(c);
     if (colClue) colClue.classList.add('crosshair-active');
 
     const cols = this.puzzle ? this.puzzle.cols : 0;
     const rows = this.puzzle ? this.puzzle.rows : 0;
 
     for (let i = 0; i < cols; i++) {
-      const rowCell = document.getElementById(`cell-${r}-${i}`);
+      const rowCell = this.getCellEl(r, i);
       if (rowCell) rowCell.classList.add('row-highlight');
     }
     for (let i = 0; i < rows; i++) {
-      const colCell = document.getElementById(`cell-${i}-${c}`);
+      const colCell = this.getCellEl(i, c);
       if (colCell) colCell.classList.add('col-highlight');
     }
   }
@@ -1109,18 +1169,18 @@ class GameEngine {
       const rows = this.puzzle ? this.puzzle.rows : 0;
 
       if (this.lastHoveredR !== -1) {
-        const rowClue = document.querySelector(`.clue-row[data-row="${this.lastHoveredR}"]`);
+        const rowClue = this.getClueRowEl(this.lastHoveredR);
         if (rowClue) rowClue.classList.remove('crosshair-active');
         for (let i = 0; i < cols; i++) {
-          const rowCell = document.getElementById(`cell-${this.lastHoveredR}-${i}`);
+          const rowCell = this.getCellEl(this.lastHoveredR, i);
           if (rowCell) rowCell.classList.remove('row-highlight');
         }
       }
       if (this.lastHoveredC !== -1) {
-        const colClue = document.querySelector(`.clue-col[data-col="${this.lastHoveredC}"]`);
+        const colClue = this.getClueColEl(this.lastHoveredC);
         if (colClue) colClue.classList.remove('crosshair-active');
         for (let i = 0; i < rows; i++) {
-          const colCell = document.getElementById(`cell-${i}-${this.lastHoveredC}`);
+          const colCell = this.getCellEl(i, this.lastHoveredC);
           if (colCell) colCell.classList.remove('col-highlight');
         }
       }
@@ -1137,14 +1197,14 @@ class GameEngine {
 
     // Reset all extra cells first
     for (let r = 0; r < rows; r++) {
-      const extraCell = document.getElementById(`cell-extra-col-${r}`);
+      const extraCell = this.getExtraColEl(r);
       if (extraCell) {
         extraCell.textContent = '';
         extraCell.removeAttribute('style');
       }
     }
     for (let c = 0; c < cols; c++) {
-      const extraCell = document.getElementById(`cell-extra-row-${c}`);
+      const extraCell = this.getExtraRowEl(c);
       if (extraCell) {
         extraCell.textContent = '';
         extraCell.removeAttribute('style');
@@ -1192,7 +1252,7 @@ class GameEngine {
     const targetColor = isMultiColor ? colorHex : 'var(--clue-text)';
 
     // Update the extra col cell for row hoveredR
-    const rowExtraCell = document.getElementById(`cell-extra-col-${hoveredR}`);
+    const rowExtraCell = this.getExtraColEl(hoveredR);
     if (rowExtraCell) {
       rowExtraCell.textContent = rowCount > 0 ? rowCount : '';
       rowExtraCell.style.color = targetColor;
@@ -1200,7 +1260,7 @@ class GameEngine {
     }
 
     // Update the extra row cell for column hoveredC
-    const colExtraCell = document.getElementById(`cell-extra-row-${hoveredC}`);
+    const colExtraCell = this.getExtraRowEl(hoveredC);
     if (colExtraCell) {
       colExtraCell.textContent = colCount > 0 ? colCount : '';
       colExtraCell.style.color = targetColor;
@@ -1282,7 +1342,7 @@ class GameEngine {
         this.updateCellDOM(r, c);
 
         // Red border animation (mistake-glow)
-        const cellEl = document.getElementById(`cell-${r}-${c}`);
+        const cellEl = this.getCellEl(r, c);
         if (cellEl) {
           cellEl.classList.remove('mistake-glow');
           void cellEl.offsetWidth; // Trigger reflow
@@ -1426,7 +1486,7 @@ class GameEngine {
   }
 
   updateCellDOM(r, c) {
-    const cellEl = document.getElementById(`cell-${r}-${c}`);
+    const cellEl = this.getCellEl(r, c);
     if (!cellEl) return;
 
     const val = this.playerGrid[r][c];
@@ -1478,7 +1538,7 @@ class GameEngine {
 
     // Update row clues
     for (let r = 0; r < rows; r++) {
-      const clueRowEl = document.querySelector(`.clue-row[data-row="${r}"]`);
+      const clueRowEl = this.getClueRowEl(r);
       if (!clueRowEl) continue;
       const rColors = this.puzzle.rowColors ? this.puzzle.rowColors[r] : null;
       const pRowColors = this.playerColorGrid ? this.playerColorGrid[r] : null;
@@ -1512,7 +1572,7 @@ class GameEngine {
 
     // Update col clues
     for (let c = 0; c < cols; c++) {
-      const clueColEl = document.querySelector(`.clue-col[data-col="${c}"]`);
+      const clueColEl = this.getClueColEl(c);
       if (!clueColEl) continue;
       const colLine = [];
       const pColColors = [];
@@ -1622,11 +1682,9 @@ class GameEngine {
     this.autoCrossGrid[r][c] = false;
 
     this.updateCellDOM(r, c);
-    this.updateAutoCrosses();
-
-    const cellEl = document.getElementById(`cell-${r}-${c}`);
-    if (cellEl) {
-      cellEl.classList.add('hint-glow');
+    this.updateAutoCrosses();      const cellEl = this.getCellEl(r, c);
+      if (cellEl) {
+        cellEl.classList.add('hint-glow');
       setTimeout(() => cellEl.classList.remove('hint-glow'), 1200);
     }
 
@@ -1708,10 +1766,12 @@ class GameEngine {
 
   reset() {
     if (!this.puzzle) return;
-    // Restore header and normal toolbar
-    document.getElementById('game-header-box')?.classList.remove('hidden');
-    document.getElementById('game-normal-toolbar')?.classList.remove('hidden');
-    document.getElementById('game-surrender-bar')?.classList.add('hidden');
+    if (!this.sampleMode) {
+      // Restore header and normal toolbar
+      document.getElementById('game-header-box')?.classList.remove('hidden');
+      document.getElementById('game-normal-toolbar')?.classList.remove('hidden');
+      document.getElementById('game-surrender-bar')?.classList.add('hidden');
+    }
     const cols = this.puzzle.cols;
     const rows = this.puzzle.rows;
     this.playerGrid = Array.from({ length: rows }, () => Array(cols).fill(CellState.EMPTY));
@@ -1731,27 +1791,30 @@ class GameEngine {
     this.surrenderUserColorGrid = null;
     this.surrenderSolutionGrid = null;
     this.surrenderSolutionColorGrid = null;
+    this.clearCrosshairs();
 
-    if (window.puzzleManager) {
+    if (!this.sampleMode && window.puzzleManager) {
       window.puzzleManager.clearProgress(this.puzzle.id);
       window.puzzleManager.clearActiveGame();
     }
 
-    document.getElementById('victory-modal')?.classList.add('hidden');
-    document.getElementById('gameover-modal')?.classList.add('hidden');
-    document.getElementById('pause-modal')?.classList.add('hidden');
-    document.getElementById('reset-modal')?.classList.add('hidden');
-    document.getElementById('surrender-modal')?.classList.add('hidden');
-    const pauseBtn = document.getElementById('game-pause-btn');
-    if (pauseBtn) {
-      pauseBtn.classList.remove('active');
+    if (!this.sampleMode) {
+      document.getElementById('victory-modal')?.classList.add('hidden');
+      document.getElementById('gameover-modal')?.classList.add('hidden');
+      document.getElementById('pause-modal')?.classList.add('hidden');
+      document.getElementById('reset-modal')?.classList.add('hidden');
+      document.getElementById('surrender-modal')?.classList.add('hidden');
+      const pauseBtn = document.getElementById('game-pause-btn');
+      if (pauseBtn) {
+        pauseBtn.classList.remove('active');
+      }
     }
 
     const modeSetting = window.settingsManager ? window.settingsManager.get('gameMode') : 'hearts';
-    this.maxMistakes = modeSetting === 'zen' ? Infinity : 3;
-    this.startTimer();
+    this.maxMistakes = this.sampleMode ? Infinity : (modeSetting === 'zen' ? Infinity : 3);
+    if (!this.sampleMode) this.startTimer();
     this.render();
-    this.updateHUD();
+    if (!this.sampleMode) this.updateHUD();
     this.updateClueHighlights(true);
     if (this.panZoomController) {
       this.panZoomController.resetView();
@@ -1770,6 +1833,7 @@ class GameEngine {
   }
 
   checkWinCondition() {
+    if (this.sampleMode) return;
     if (this.isWon || this.isGameOver) return;
 
     const isSolved = window.NonogramEngine.isBoardSolvedWithClues(
@@ -2030,6 +2094,7 @@ class GameEngine {
   }
 
   updateHUD() {
+    if (this.sampleMode) return;
     this.updateTimerDisplay();
 
     const isZen = this.maxMistakes === Infinity;
@@ -2128,3 +2193,4 @@ class GameEngine {
 
 const gameEngine = new GameEngine();
 window.gameEngine = gameEngine;
+window.GameEngine = GameEngine;

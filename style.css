@@ -2525,19 +2525,36 @@ input:checked + .toggle-slider:before {
 
 .sample-board-wrapper .nonogram-board-outer {
   max-width: 100%;
+  --clue-font-size: calc(var(--tut-cell-size) * 0.62) !important;
 }
 
 .sample-board-wrapper .board-grid {
-  grid-template-columns: repeat(5, var(--tut-cell-size)) !important;
-  grid-template-rows: repeat(5, var(--tut-cell-size)) !important;
+  grid-template-columns: repeat(6, var(--tut-cell-size)) !important;
+  grid-template-rows: repeat(6, var(--tut-cell-size)) !important;
 }
 
 .sample-board-wrapper .board-col-clues {
-  grid-template-columns: repeat(5, var(--tut-cell-size)) !important;
+  grid-template-columns: repeat(6, var(--tut-cell-size)) !important;
 }
 
 .sample-board-wrapper .board-row-clues {
-  grid-template-rows: repeat(5, var(--tut-cell-size)) !important;
+  grid-template-rows: repeat(6, var(--tut-cell-size)) !important;
+}
+
+.sample-board-wrapper .board-cell.cell-filled {
+  background-color: #ef4444;
+  border-color: rgba(239, 68, 68, 0.4);
+}
+
+.sample-board-wrapper .board-cell-extra,
+.sample-board-wrapper .clue-col-extra-spacer,
+.sample-board-wrapper .clue-row-extra-spacer {
+  width: var(--tut-cell-size) !important;
+  min-width: var(--tut-cell-size) !important;
+  max-width: var(--tut-cell-size) !important;
+  height: var(--tut-cell-size) !important;
+  min-height: var(--tut-cell-size) !important;
+  max-height: var(--tut-cell-size) !important;
 }
 
 .sample-board-wrapper .board-cell {
