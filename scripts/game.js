@@ -1642,6 +1642,11 @@ class GameEngine {
     document.getElementById('reset-modal')?.classList.add('hidden');
     document.getElementById('surrender-modal')?.classList.add('hidden');
 
+    if (window.puzzleManager) {
+      window.puzzleManager.clearProgress(this.puzzle.id);
+      window.puzzleManager.clearActiveGame();
+    }
+
     const solution = (window.NonogramEngine && typeof window.NonogramEngine.getPuzzleSolution === 'function')
       ? window.NonogramEngine.getPuzzleSolution(this.puzzle)
       : null;
@@ -1715,12 +1720,17 @@ class GameEngine {
     this.history = [];
     this.redoStack = [];
     this.mistakes = 0;
+    this.hintsUsed = 0;
     this.timerSeconds = 0;
     this.isGameOver = false;
     this.isWon = false;
     this.isPaused = false;
     this.satisfiedRowsSet = new Set();
     this.satisfiedColsSet = new Set();
+    this.surrenderUserGrid = null;
+    this.surrenderUserColorGrid = null;
+    this.surrenderSolutionGrid = null;
+    this.surrenderSolutionColorGrid = null;
 
     if (window.puzzleManager) {
       window.puzzleManager.clearProgress(this.puzzle.id);
